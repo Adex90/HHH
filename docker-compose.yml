@@ -15,7 +15,7 @@ services:
       - deontology_pgdata:/var/lib/postgresql/data
       - ./migrations:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-deontology_app} -d${POSTGRES_DB:-deontology}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-deontology_app} -d ${POSTGRES_DB:-deontology}"]
       interval: 5s
       timeout: 5s
       retries: 10

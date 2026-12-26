@@ -1,5 +1,5 @@
 -- =============================================================================
--- Deontology Clearing -- Phase 1 PostgreSQL 16 Initial Schema
+-- Deontology Clearing — Phase 1 PostgreSQL 16 Initial Schema
 -- Enforces legal-entity-only onboarding, off-balance-sheet collateral tracking,
 -- 30-day Safe Harbor grace periods, append-only immutability, hash-chain
 -- continuity, chamber key governance, and anti-collusion monitoring.
@@ -51,10 +51,17 @@ CREATE TYPE chamber_key_status_enum AS ENUM (
 CREATE OR REPLACE FUNCTION prevent_append_only_mutation()
 RETURNS TRIGGER
 LANGUAGE plpgsql
-AS $$ BEGIN RAISE EXCEPTION 'Deontology immutability violation: \% is forbidden on append-only table \%.\%', TG_OP, TG_TABLE_SCHEMA, TG_TABLE_NAME USING ERRCODE = '42501'; END; $$;
+AS $$
+BEGIN
+    RAISE EXCEPTION
+        'Deontology immutability violation: % is forbidden on append-only table %.%',
+        TG_OP, TG_TABLE_SCHEMA, TG_TABLE_NAME
+        USING ERRCODE = '42501';
+END;
+$$;
 
 -- -----------------------------------------------------------------------------
--- 1. Legal Entities (KYB Onboarding -- Strictly LEGAL_ENTITY)
+-- 1. Legal Entities (KYB Onboarding — Strictly LEGAL_ENTITY)
 -- -----------------------------------------------------------------------------
 
 CREATE TABLE entities (
@@ -138,7 +145,25 @@ CREATE UNIQUE INDEX idx_chamber_one_active_key
 CREATE OR REPLACE FUNCTION prevent_revoked_key_reactivation()
 RETURNS TRIGGER
 LANGUAGE plpgsql
-AS $$ BEGIN IF OLD.status = 'REVOKED' THEN RAISE EXCEPTION 'Deontology governance violation: revoked key \% cannot be modified or reactivated', OLD.key_id USING ERRCODE = '42501'; END IF; IF OLD.chamber_id <> NEW.chamber_id OR OLD.accreditation_epoch <> NEW.accreditation_epoch OR OLD.public_key_b64url <> NEW.public_key_b64url THEN RAISE EXCEPTION 'Deontology governance violation: key identity fields on \% are immutable', OLD.key_id USING ERRCODE = '42501'; END IF; RETURN NEW; END; $$;
+AS $$
+BEGIN
+    IF OLD.status = 'REVOKED' THEN
+        RAISE EXCEPTION
+            'Deontology governance violation: revoked key % cannot be modified or reactivated',
+            OLD.key_id
+            USING ERRCODE = '42501';
+    END IF;
+    IF OLD.chamber_id <> NEW.chamber_id
+       OR OLD.accreditation_epoch <> NEW.accreditation_epoch
+       OR OLD.public_key_b64url <> NEW.public_key_b64url THEN
+        RAISE EXCEPTION
+            'Deontology governance violation: key identity fields on % are immutable',
+            OLD.key_id
+            USING ERRCODE = '42501';
+    END IF;
+    RETURN NEW;
+END;
+$$;
 
 CREATE TRIGGER trg_chamber_keys_guard
     BEFORE UPDATE ON chamber_keys
@@ -208,7 +233,29 @@ CREATE INDEX idx_contracts_created_at ON contracts (created_at);
 CREATE OR REPLACE FUNCTION guard_contract_immutable_terms()
 RETURNS TRIGGER
 LANGUAGE plpgsql
-AS $$ BEGIN IF OLD.client_entity_id IS DISTINCT FROM NEW.client_entity_id OR OLD.counterparty_entity_id IS DISTINCT FROM NEW.counterparty_entity_id OR OLD.chamber_id IS DISTINCT FROM NEW.chamber_id OR OLD.seat_jurisdiction_iso2 IS DISTINCT FROM NEW.seat_jurisdiction_iso2 OR OLD.contract_value_usd IS DISTINCT FROM NEW.contract_value_usd OR OLD.term_days IS DISTINCT FROM NEW.term_days OR OLD.bond_pct IS DISTINCT FROM NEW.bond_pct OR OLD.clearing_fee_rate IS DISTINCT FROM NEW.clearing_fee_rate OR OLD.actuarial_fee_rate IS DISTINCT FROM NEW.actuarial_fee_rate OR OLD.arbitrator_count IS DISTINCT FROM NEW.arbitrator_count OR OLD.optin_clause_sha256 IS DISTINCT FROM NEW.optin_clause_sha256 OR OLD.clause_package_text IS DISTINCT FROM NEW.clause_package_text THEN RAISE EXCEPTION 'Deontology contract integrity violation: only collateral_status may be updated on contract \%', OLD.contract_id USING ERRCODE = '42501'; END IF; NEW.collateral_updated_at := now(); RETURN NEW; END; $$;
+AS $$
+BEGIN
+    IF OLD.client_entity_id IS DISTINCT FROM NEW.client_entity_id
+       OR OLD.counterparty_entity_id IS DISTINCT FROM NEW.counterparty_entity_id
+       OR OLD.chamber_id IS DISTINCT FROM NEW.chamber_id
+       OR OLD.seat_jurisdiction_iso2 IS DISTINCT FROM NEW.seat_jurisdiction_iso2
+       OR OLD.contract_value_usd IS DISTINCT FROM NEW.contract_value_usd
+       OR OLD.term_days IS DISTINCT FROM NEW.term_days
+       OR OLD.bond_pct IS DISTINCT FROM NEW.bond_pct
+       OR OLD.clearing_fee_rate IS DISTINCT FROM NEW.clearing_fee_rate
+       OR OLD.actuarial_fee_rate IS DISTINCT FROM NEW.actuarial_fee_rate
+       OR OLD.arbitrator_count IS DISTINCT FROM NEW.arbitrator_count
+       OR OLD.optin_clause_sha256 IS DISTINCT FROM NEW.optin_clause_sha256
+       OR OLD.clause_package_text IS DISTINCT FROM NEW.clause_package_text THEN
+        RAISE EXCEPTION
+            'Deontology contract integrity violation: only collateral_status may be updated on contract %',
+            OLD.contract_id
+            USING ERRCODE = '42501';
+    END IF;
+    NEW.collateral_updated_at := now();
+    RETURN NEW;
+END;
+$$;
 
 CREATE TRIGGER trg_contracts_immutable_terms
     BEFORE UPDATE ON contracts

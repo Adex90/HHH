@@ -4,7 +4,7 @@ resolver = "2"
 # workspace remains valid at every commit without placeholder crates:
 #   Phase 2: "crates/crypto-core"
 #   Phase 3: "services/api"
-members = ["crates/crypto-core"]
+members = ["crates/crypto-core", "services/api"]
 
 [workspace.package]
 version = "0.1.0"

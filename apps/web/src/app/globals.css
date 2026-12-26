@@ -1,0 +1,53 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    background-color: #f7f6f2;
+    color: #0b0d10;
+    font-feature-settings: "tnum" 0, "cv02" 1;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  ::selection {
+    background-color: #0b0d10;
+    color: #f7f6f2;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.swiss-grid-bg {
+  background-image: linear-gradient(to right, rgba(11, 13, 16, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(11, 13, 16, 0.035) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+.input-swiss {
+  @apply w-full border border-rule bg-surface px-3 py-2 text-sm text-ink placeholder:text-ink-subtle focus:border-ink focus:outline-none transition-colors;
+}
+
+.btn-primary {
+  @apply inline-flex items-center justify-center gap-2 border border-ink bg-ink px-4 py-2 text-xs font-semibold uppercase tracking-[0.1em] text-paper hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors;
+}
+
+.btn-secondary {
+  @apply inline-flex items-center justify-center gap-2 border border-ink bg-surface px-4 py-2 text-xs font-semibold uppercase tracking-[0.1em] text-ink hover:bg-paper disabled:opacity-50 disabled:cursor-not-allowed transition-colors;
+}
+
+.btn-ghost {
+  @apply inline-flex items-center justify-center gap-1.5 border border-rule bg-surface px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.08em] text-ink-muted hover:border-ink hover:text-ink disabled:opacity-50 disabled:cursor-not-allowed transition-colors;
+}
+
+.btn-danger {
+  @apply inline-flex items-center justify-center gap-2 border border-crimson-deep bg-crimson-deep px-4 py-2 text-xs font-semibold uppercase tracking-[0.1em] text-white hover:bg-[#661212] disabled:opacity-50 disabled:cursor-not-allowed transition-colors;
+}
+
+.panel-swiss {
+  @apply border border-rule bg-surface;
+}

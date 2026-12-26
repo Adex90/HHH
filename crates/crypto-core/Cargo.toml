@@ -1,0 +1,23 @@
+[package]
+name = "deontology-crypto-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "RFC 8785 canonicalization, RFC 7797+8037 Ed25519 detached JWS, RFC 6962 Merkle proofs, and attestation invariants for Deontology Clearing."
+
+[dependencies]
+base64.workspace = true
+chrono.workspace = true
+ed25519-dalek.workspace = true
+hex.workspace = true
+jsonschema.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+uuid.workspace = true

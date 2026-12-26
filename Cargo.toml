@@ -1,0 +1,37 @@
+[workspace]
+resolver = "2"
+# Member crates are registered strictly as each phase lands on disk so the
+# workspace remains valid at every commit without placeholder crates:
+#   Phase 2: "crates/crypto-core"
+#   Phase 3: "services/api"
+members = []
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+license = "MIT OR Apache-2.0"
+authors = ["Deontology Clearing"]
+repository = "https://github.com/Adex90/HHH"
+
+[workspace.dependencies]
+axum = "0.7"
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+dotenvy = "0.15"
+ed25519-dalek = { version = "2.1", features = ["rand_core"] }
+hex = "0.4"
+jsonschema = "0.26"
+rand = "0.8"
+rust_decimal = { version = "1.36", features = ["serde-str"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "postgres", "uuid", "chrono", "rust_decimal", "json"] }
+subtle = "2.6"
+thiserror = "2.0"
+tokio = { version = "1.42", features = ["full"] }
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1.11", features = ["v4", "serde"] }

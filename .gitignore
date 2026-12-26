@@ -1,0 +1,32 @@
+# Environment & secrets (NEVER commit real keys or salts to a public repo)
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*.p12
+*.secret
+
+# Rust build artifacts
+target/
+**/*.rs.bk
+
+# Node / Next.js artifacts
+node_modules/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+
+# Docker / DB local volumes
+pgdata/
+*.sqlite
+*.db
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+*.zip

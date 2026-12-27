@@ -19,6 +19,7 @@ import type {
   PublicEntityStatusResponse,
   RegisterChamberKeyRequest,
   RevenueMetricsResponse,
+  RevokeApiClientResponse,
   StoredAttestationResponse,
 } from "./types";
 
@@ -186,6 +187,11 @@ export const api = {
       adminKey,
       body: payload,
     }),
+  revokeApiClient: (adminKey: string, apiClientId: string) =>
+    requestJson<RevokeApiClientResponse>(
+      `/v1/api-clients/${encodeURIComponent(apiClientId.trim())}/revoke`,
+      { method: "POST", adminKey }
+    ),
   getRevenueMetrics: (adminKey: string) =>
     requestJson<RevenueMetricsResponse>("/v1/metrics/revenue", { adminKey }),
 

@@ -133,6 +133,10 @@ pub fn build_router(state: AppState) -> Router {
             "/v1/api-clients",
             post(api_clients::create_api_client).get(api_clients::list_api_clients),
         )
+        .route(
+            "/v1/api-clients/:api_client_id/revoke",
+            post(api_clients::revoke_api_client),
+        )
         .route("/v1/metrics/revenue", get(api_clients::get_revenue_metrics))
         // Attestations, RFC 6962 proofs, and full ledger verification
         .route("/v1/attestations", post(attestations::ingest_attestation))

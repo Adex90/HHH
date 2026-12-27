@@ -172,6 +172,13 @@ export interface CreateApiClientResponse {
   created_at: string;
 }
 
+export interface RevokeApiClientResponse {
+  api_client_id: string;
+  entity_id: string;
+  active: boolean;
+  already_revoked: boolean;
+}
+
 export interface RevenueMetricsResponse {
   api_base_annual_usd: string;
   api_extra_queries_usd: string;

@@ -322,6 +322,35 @@ export function ConsoleView() {
     }
   };
 
+  const handleRevokeClient = async (apiClientId: string) => {
+    if (!adminKey) return;
+    const confirmed = window.confirm(
+      locale === "es"
+        ? `Revocar permanentemente el cliente API ${truncateHash(apiClientId, 8, 4)}?`
+        : `Permanently revoke API client ${truncateHash(apiClientId, 8, 4)}?`
+    );
+    if (!confirmed) return;
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await api.revokeApiClient(adminKey, apiClientId);
+      setSuccess(
+        res.already_revoked
+          ? locale === "es"
+            ? `Cliente API ya estaba revocado: ${truncateHash(res.api_client_id, 8, 4)}`
+            : `API client was already revoked: ${truncateHash(res.api_client_id, 8, 4)}`
+          : locale === "es"
+            ? `Cliente API revocado: ${truncateHash(res.api_client_id, 8, 4)}`
+            : `API client revoked: ${truncateHash(res.api_client_id, 8, 4)}`
+      );
+      await loadAllAdmin(adminKey, isoFilter);
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Client revocation failed"
+      );
+    }
+  };
+
   const handleInspectAttestation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adminKey) return;
@@ -1085,6 +1114,7 @@ export function ConsoleView() {
                       <th className="px-4 py-2.5">Quota / Used (365d)</th>
                       <th className="px-4 py-2.5">Overage Fee</th>
                       <th className="px-4 py-2.5">Status</th>
+                      <th className="px-4 py-2.5">{locale === "es" ? "Acciones" : "Actions"}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-rule bg-surface">
@@ -1107,6 +1137,20 @@ export function ConsoleView() {
                           </td>
                           <td className="px-4 py-2.5">
                             <StatusBadge value={cli.active ? "ACTIVE" : "REVOKED"} />
+                          </td>
+                          <td className="px-4 py-2.5">
+                            {cli.active ? (
+                              <button
+                                type="button"
+                                onClick={() => void handleRevokeClient(cli.api_client_id)}
+                                disabled={loading}
+                                className="btn-ghost border-crimson text-crimson px-2.5 py-1 text-[10px]"
+                              >
+                                {locale === "es" ? "Revocar" : "Revoke"}
+                              </button>
+                            ) : (
+                              <span className="text-ink-subtle">-</span>
+                            )}
                           </td>
                         </tr>
                       );

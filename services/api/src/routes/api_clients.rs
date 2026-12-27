@@ -1,5 +1,5 @@
 use axum::{
-    extract::State,
+    extract::{Path, State},
     http::{HeaderMap, StatusCode},
     Json,
 };
@@ -232,5 +232,58 @@ pub async fn get_revenue_metrics(
         layer3_actuarial_usd: row.try_get("layer3_actuarial_usd")?,
         total_accrued_revenue_usd: row.try_get("total_accrued_revenue_usd")?,
         total_demo_queries,
+    }))
+}
+
+#[derive(Debug, Serialize)]
+pub struct RevokeApiClientResponse {
+    pub api_client_id: Uuid,
+    pub entity_id: Uuid,
+    pub active: bool,
+    pub already_revoked: bool,
+}
+
+/// `POST /v1/api-clients/:api_client_id/revoke` - Disables a Layer 1 Status API client key (admin-scoped).
+pub async fn revoke_api_client(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(api_client_id): Path<Uuid>,
+) -> Result<Json<RevokeApiClientResponse>, ApiError> {
+    require_admin(&headers, &state)?;
+
+    let row = sqlx::query(
+        r#"
+        WITH prev AS (
+            SELECT api_client_id, active AS was_active
+              FROM api_clients
+             WHERE api_client_id = $1
+               FOR UPDATE
+        ),
+        upd AS (
+            UPDATE api_clients c
+               SET active = false
+              FROM prev
+             WHERE c.api_client_id = prev.api_client_id
+            RETURNING c.api_client_id, c.entity_id, c.active
+        )
+        SELECT
+            u.api_client_id,
+            u.entity_id,
+            u.active,
+            (NOT p.was_active) AS already_revoked
+          FROM upd u
+          JOIN prev p ON p.api_client_id = u.api_client_id
+        "#,
+    )
+    .bind(api_client_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| ApiError::not_found("API client not found"))?;
+
+    Ok(Json(RevokeApiClientResponse {
+        api_client_id: row.try_get("api_client_id")?,
+        entity_id: row.try_get("entity_id")?,
+        active: row.try_get("active")?,
+        already_revoked: row.try_get("already_revoked")?,
     }))
 }

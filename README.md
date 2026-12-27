@@ -1,51 +1,101 @@
 # Deontology Clearing
 
-B2B clearinghouse of insurability and voluntary contractual exclusion -- an interoperable, append-only technical registry of objective arbitral compliance for cross-border commercial trade (`LEGAL_ENTITY` only).
+**B2B Clearinghouse of Insurability and Voluntary Contractual Exclusion** — interoperable technical registry of arbitral compliance for cross-border B2B trade.
 
-- **Brand / Protocol:** Deontology Clearing (`Deontology`)
-- **Public Verification Layer:** Deontology Status API (`GET /v1/entities/{lei}/status`)
-- **Schema ID:** `https://schema.deontology.clearing/v1/attestation.schema.json`
+- **Institutional name / protocol:** `Deontology Clearing` (short mark: `Deontology`)
+- **Public verification API:** `Deontology Status API` (`GET /v1/status/{lei}` / proxied at `/api/backend/v1/status/{lei}`)
+- **Schema `$id`:** `[https://schema.deontology.clearing/v1/attestation.schema.json](https://schema.deontology.clearing/v1/attestation.schema.json)` (JSON Schema Draft 2020-12)
+- **Container & service prefix:** `deontology-` (`deontology-postgres`, `deontology-api`, `deontology-web`)
 
-> **Security notice:** This repository is public. Never commit `.env`, private Ed25519 keys, or real `TAX_ID_PEPPER_HEX` values. Only `.env.example` belongs in Git.
+---
 
-## Repository Status (Phased Build)
+## Core Invariants (Enforced in Software & Database)
 
-```text
-.
-|-- .env.example                    # Phase 1 -- config template (no secrets)
-|-- .gitignore                      # Phase 1 -- blocks .env, keys, target/, node_modules/
-|-- Cargo.toml                      # Phase 1 -- virtual workspace (no broken member paths)
-|-- docker-compose.yml              # Phase 1 -- deontology-postgres active; api/web under profile "full"
-|-- migrations/
-|   `-- 0001_init.sql               # Phase 1 -- PostgreSQL 16 schema + append-only triggers + views
-|-- schemas/
-|   `-- attestation.schema.json     # Phase 1 -- strict JSON Schema Draft 2020-12
-|-- scripts/
-|   `-- verify_phase1.sql           # Phase 1 -- transactional DB invariant self-test
-|-- crates/crypto-core/             # Phase 2 -- RFC 8785, RFC 7797+8037 Ed25519, RFC 6962 Merkle
-|-- services/api/                   # Phase 3 -- Axum REST API + Deontology Status API
-`-- apps/web/                       # Phase 4 -- Next.js Swiss-grid UI
+1. **Legal entities only (`LEGAL_ENTITY`):** Onboarding natural persons or consumer personal data is rejected.
+2. **Strict separation of roles:** Never issues arbitral awards, never holds real funds on balance sheet (collateral stays in external *bankruptcy-remote* accounts tracked only as `COVERED`, `RELEASED`, `EXECUTED`, `EXPIRED`), and never coordinates counterparty rejections or pricing (*antitrust* shield).
+3. **Objective facts and final proof only (*Safe Harbor*):** `UNPAID_FINAL_AWARD` requires `optin_clause_sha256`, a valid signature from an accredited arbitration chamber, and **at least 30 calendar days** between `award_finalized_at` and `grace_period_expired_at`.
+4. **Zero non-contractual attributes:** `schemas/attestation.schema.json` enforces `"additionalProperties": false` at the root and every nested object.
+5. **Immutable *append-only* log:** PostgreSQL `BEFORE UPDATE OR DELETE` triggers block mutations on `attestations`. Rectifications append new rows referencing `supersedes_entry_id` (`SETTLED`, `ANNULLED`, `DISPUTED_EXECUTION`).
+6. **Data minimization on Status API:** Never exposes `case_reference`, `award_sha256`, or raw `tax_id`. Returns only status, `unpaid_band_usd`, collateral execution flag, verification timestamp, Merkle root, and inclusion proof.
+7. **Anti-collusion chamber governance:** Chambers operate with `accreditation_epoch` and rotatable/revocable `Ed25519` keys. Concentration cap is **35%** of annual attestations. Revoking a chamber quarantines its active attestations from the last **90 days** by appending neutral `DISPUTED_EXECUTION` entries.
+
+---
+
+## Architecture & Tech Stack
+
+| Layer | Technology | Container | Port |
+| :--- | :--- | :--- | :--- |
+| **Database** | PostgreSQL 16 (`BEFORE UPDATE OR DELETE` append-only triggers) | `deontology-postgres` | `5432` |
+| **Crypto Core** | Rust (`deontology-crypto-core`: RFC 8785 JCS, RFC 7797+8037 Ed25519 detached JWS, RFC 6962 binary Merkle tree, `subtle` constant-time checks) | *(workspace crate)* | — |
+| **Backend API** | Rust / Axum (`services/api`, `sqlx`, `jsonschema`) | `deontology-api` | `8080` |
+| **Web Portal** | Next.js `16.5.3` (App Router, Turbopack, TypeScript, Tailwind CSS, PostCSS `8.5.35`, `node:20-alpine` >=20.9.0) | `deontology-web` | `3000` |
+
+### Web Routes (`apps/web`)
+- `/` — Institutional overview & ledger status
+- `/verify` — Public LEI lookup against the Deontology Status API with client-side Merkle inclusion proof verifier
+- `/governance` — Hash-chain integrity monitor, Merkle roots, chamber share vs. 35% cap (`#801818` alert), key governance, and 3-layer revenue telemetry
+- `/console` — Authenticated operational console (including `[X]/[Y]/[Z]` contract package generator, `optin_clause_sha256`, and off-balance-sheet collateral status updates)
+- `/api/health` — Frontend health endpoint
+- `/api/backend/[...path]` — Allowlisted server-side proxy to `deontology-api` (async `await context.params` for Next.js 16)
+
+---
+
+## Quick Start (Production-Mode Local Stack)
+
+### 1. Configure `.env` (Mandatory)
+
+`docker-compose.yml` enforces non-empty secrets and defaults `DEMO_MODE` to `false`. Generate 64-character hex values for both `ADMIN_API_KEY` and `TAX_ID_PEPPER_HEX` (never commit `.env`):
+
+```powershell
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+$b1 = New-Object byte[] 32; $rng.GetBytes($b1)
+$b2 = New-Object byte[] 32; $rng.GetBytes($b2)
+$rng.Dispose()
+"DEMO_MODE=false"
+"ADMIN_API_KEY=$(($b1 | ForEach-Object { $_.ToString('x2') }) -join '')"
+"TAX_ID_PEPPER_HEX=$(($b2 | ForEach-Object { $_.ToString('x2') }) -join '')"
 ```
 
-## Phase 1 Quick Verification
+### 2. Start the Full Stack
 
-```bash
-cp .env.example .env
-# Edit .env locally if you want custom credentials (never commit .env).
+Because `deontology-api` and `deontology-web` use `profiles: ["full"]`, start all three containers with:
 
-# Start PostgreSQL 16 and automatically run migrations/0001_init.sql
-docker compose up -d deontology-postgres
-
-# Run transactional invariant checks (rolls back cleanly after verification)
-docker exec -i deontology-postgres psql -v ON_ERROR_STOP=1 -U deontology_app -d deontology < scripts/verify_phase1.sql
+```powershell
+docker compose --profile full up --build -d
+docker compose --profile full ps
 ```
 
-## Core Invariants Enforced in Phase 1
+Confirm `deontology-postgres`, `deontology-api`, and `deontology-web` all report `(healthy)`.
 
-1. **`LEGAL_ENTITY` only** at schema and database enum levels.
-2. **Strict JSON Schema (`additionalProperties: false`)** blocking any non-contractual attribute.
-3. **30-day Safe Harbor** CHECK constraint for `UNPAID_FINAL_AWARD`.
-4. **Immutable append-only triggers** blocking `UPDATE` and `DELETE` on `attestations`, `merkle_roots`, and `api_query_logs` (`ERRCODE = 42501`).
-5. **Gapless hash-chain advisory lock** verifying `seq_number` and `prev_entry_sha256` on every insert.
-6. **Data-minimized public view** (`v_public_entity_latest_status`) excluding `case_reference`, `award_sha256`, and `tax_id_salted_sha256`.
-7. **Chamber governance guard** preventing reactivation of revoked Ed25519 keys and tracking the 35% rolling annual cap (`v_chamber_annual_share`).
+---
+
+## Verification & Test Commands
+
+```powershell
+# 1. Rust unit & crypto-core tests (RFC 8785, JWS, Merkle, invariants)
+cargo test
+
+# 2. Frontend typecheck, production build & dependency audit
+cd apps/web
+npm run typecheck
+npm run build
+npm audit
+cd ../..
+
+# 3. Phase 4 full-stack verification (7/7 checks against Dockerized web + API)
+.\scripts\verify_phase4.ps1
+
+# 4. Phase 5 adversarial E2E test suite
+.\scripts\test_e2e_adversarial.ps1
+```
+
+> **Note on `verify_phase3.ps1`:** Step `3/10` calls `POST /v1/demo/seed`, which intentionally returns **`403 Forbidden`** when `DEMO_MODE=false`. Use `.\scripts\verify_phase4.ps1` and `.\scripts\test_e2e_adversarial.ps1` for production-mode verification.
+
+---
+
+## 3-Layer Revenue Formula (Telemetry Only)
+
+- **Layer 1 (Bureau / API):** `$3,000 USD/yr` base + extra queries (`$15–$45 USD`)
+- **Layer 2 (Clearing fee):** `0.35%` of contract value (configurable `0.25%–0.60%`)
+- **Layer 3 (Actuarial / fronting fee):** `1.0%` annualized on average simultaneous exposure (`20%` bond x `90/360` days)
+- **Baseline validation example:** 1 client x 18 contracts/yr x `$250,000 USD` (`$4.5M` volume, `$225k` average simultaneous exposure) = `$3,000 + $15,750 + $2,250 = $21,000 USD/yr` ARPU.

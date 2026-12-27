@@ -66,17 +66,36 @@ if ($entities.Count -eq 0) { throw "No entities found; onboard a LEGAL_ENTITY or
 $entity = $entities[0]
 
 $contracts = @(Invoke-RestMethod -Method Get -Uri "$ApiUrl/v1/contracts" -Headers $Headers)
-$optinHash = if ($contracts.Count -gt 0) { $contracts[0].optin_clause_sha256 } else {
+$optinHash = ""
+if ($contracts.Count -gt 0 -and $null -ne $contracts[0] -and -not [string]::IsNullOrWhiteSpace([string]$contracts[0].optin_clause_sha256)) {
+  $optinHash = [string]$contracts[0].optin_clause_sha256
+} else {
   $sha = [System.Security.Cryptography.SHA256]::Create()
-  $bytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes("quarantine-test-optin"))
-  $sha.Dispose()
-  ($bytes | ForEach-Object { $_.ToString("x2") }) -join ""
+  try {
+    $bytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes("quarantine-test-optin"))
+    $optinHash = ($bytes | ForEach-Object { $_.ToString("x2") }) -join ""
+  } finally {
+    $sha.Dispose()
+  }
 }
 
 cargo build --quiet --bin dc_sign
 if ($LASTEXITCODE -ne 0) { throw "Failed to build dc_sign" }
 
 $suffix = (Get-Date -Format "yyyyMMddHHmmss")
+if ([string]::IsNullOrWhiteSpace($prevSha)) { $prevSha = ("0" * 64) }
+foreach ($p in @(
+  @{ Name = "prev-hash";       Value = $prevSha },
+  @{ Name = "entity-lei";      Value = $entity.lei },
+  @{ Name = "entity-iso2";     Value = $entity.jurisdiction_iso2 },
+  @{ Name = "entity-tax-hash"; Value = $entity.tax_id_salted_sha256 },
+  @{ Name = "optin-hash";      Value = $optinHash },
+  @{ Name = "suffix";          Value = $suffix }
+)) {
+  if ([string]::IsNullOrWhiteSpace([string]$p.Value)) {
+    throw "Parametro vacio para dc_sign: --$($p.Name) (contracts=$($contracts.Count))"
+  }
+}
 $bundleJson = & ".\target\debug\dc_sign.exe" quarantine `
   --prev-seq $prevSeq `
   --prev-hash $prevSha `

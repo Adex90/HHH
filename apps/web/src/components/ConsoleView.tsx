@@ -1031,7 +1031,7 @@ export function ConsoleView() {
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
                   <div className="md:col-span-4">
                     <label className="block font-mono text-[10px] uppercase text-ink-subtle mb-1">
-                      Entity
+                      {locale === "es" ? "Entidad" : "Entity"}
                     </label>
                     <select
                       required
@@ -1050,7 +1050,7 @@ export function ConsoleView() {
                   </div>
                   <div className="md:col-span-2">
                     <label className="block font-mono text-[10px] uppercase text-ink-subtle mb-1">
-                      Base Fee (USD)
+                      {locale === "es" ? "Cuota Base (USD)" : "Base Fee (USD)"}
                     </label>
                     <input
                       required
@@ -1066,7 +1066,7 @@ export function ConsoleView() {
                   </div>
                   <div className="md:col-span-2">
                     <label className="block font-mono text-[10px] uppercase text-ink-subtle mb-1">
-                      Included / yr
+                      {locale === "es" ? "Incluidas / año" : "Included / yr"}
                     </label>
                     <input
                       required
@@ -1108,12 +1108,12 @@ export function ConsoleView() {
                 <table className="w-full text-left font-mono text-[11px]">
                   <thead className="border-b border-ink bg-paper text-[10px] uppercase text-ink-subtle">
                     <tr>
-                      <th className="px-4 py-2.5">Client ID</th>
-                      <th className="px-4 py-2.5">Entity</th>
-                      <th className="px-4 py-2.5">Annual Base</th>
-                      <th className="px-4 py-2.5">Quota / Used (365d)</th>
-                      <th className="px-4 py-2.5">Overage Fee</th>
-                      <th className="px-4 py-2.5">Status</th>
+                      <th className="px-4 py-2.5">{locale === "es" ? "ID Cliente" : "Client ID"}</th>
+                      <th className="px-4 py-2.5">{locale === "es" ? "Entidad" : "Entity"}</th>
+                      <th className="px-4 py-2.5">{locale === "es" ? "Base Anual" : "Annual Base"}</th>
+                      <th className="px-4 py-2.5">{locale === "es" ? "Cuota / Usadas (365d)" : "Quota / Used (365d)"}</th>
+                      <th className="px-4 py-2.5">{locale === "es" ? "Cuota Extra" : "Overage Fee"}</th>
+                      <th className="px-4 py-2.5">{locale === "es" ? "Estado" : "Status"}</th>
                       <th className="px-4 py-2.5">{locale === "es" ? "Acciones" : "Actions"}</th>
                     </tr>
                   </thead>
@@ -1144,7 +1144,7 @@ export function ConsoleView() {
                                 type="button"
                                 onClick={() => void handleRevokeClient(cli.api_client_id)}
                                 disabled={loading}
-                                className="btn-ghost border-crimson text-crimson px-2.5 py-1 text-[10px]"
+                                className="inline-flex items-center justify-center border border-crimson bg-transparent px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-crimson transition-colors hover:bg-crimson hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 {locale === "es" ? "Revocar" : "Revoke"}
                               </button>

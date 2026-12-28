@@ -1,11 +1,22 @@
 # Environment & secrets (NEVER commit real keys or salts to a public repo)
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!.env.prod.example
 *.pem
 *.key
 *.p12
+*.pfx
 *.secret
+
+# Inspection reports, error logs, backups & encrypted dumps
+*_inspect.txt
+phase*_errors.txt
+backups/
+*.dump
+*.sql.gz
+*.enc
+*.enc.sha256
 
 # Rust build artifacts
 target/

@@ -1,10 +1,17 @@
 name: deontology-clearing-prod
 
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   deontology-postgres:
     image: postgres:16-alpine
     container_name: deontology-postgres
     restart: unless-stopped
+    logging: *default-logging
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-deontology}
       POSTGRES_USER: ${POSTGRES_USER:-deontology_app}
@@ -25,6 +32,7 @@ services:
       dockerfile: services/api/Dockerfile
     container_name: deontology-api
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       deontology-postgres:
         condition: service_healthy
@@ -41,10 +49,16 @@ services:
     build:
       context: apps/web
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE_URL: https://${API_DOMAIN:?API_DOMAIN must be set}
+        NEXT_PUBLIC_BRAND_NAME: ${NEXT_PUBLIC_BRAND_NAME:-Deontology Clearing}
+        NEXT_PUBLIC_SCHEMA_ID: ${NEXT_PUBLIC_SCHEMA_ID:-https://schema.deontology.clearing/v1/attestation.schema.json}
     container_name: deontology-web
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
-      - deontology-api
+      deontology-api:
+        condition: service_healthy
     environment:
       API_INTERNAL_URL: http://deontology-api:8080
       NEXT_PUBLIC_BRAND_NAME: ${NEXT_PUBLIC_BRAND_NAME:-Deontology Clearing}
@@ -55,9 +69,12 @@ services:
     image: caddy:2-alpine
     container_name: deontology-caddy
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
-      - deontology-api
-      - deontology-web
+      deontology-api:
+        condition: service_healthy
+      deontology-web:
+        condition: service_healthy
     environment:
       APP_DOMAIN: ${APP_DOMAIN:?APP_DOMAIN must be set}
       API_DOMAIN: ${API_DOMAIN:?API_DOMAIN must be set}

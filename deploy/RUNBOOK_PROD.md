@@ -1,42 +1,52 @@
-# Deontology Clearing - Runbook de despliegue externo (TLS)
+# Deontology Clearing — Runbook de produccion (Fase 7)
 
-## Variables requeridas en entorno de produccion (`.env`)
-- `APP_DOMAIN`: dominio del portal web (ej. `app.tu-dominio.com`).
-- `API_DOMAIN`: dominio publico de la API (ej. `api.tu-dominio.com`).
-- `ACME_EMAIL`: correo para certificados ACME en Caddy.
-- `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`: credenciales de PostgreSQL (evitar caracteres reservados de URL en `POSTGRES_PASSWORD`, como `@`, `:`, `/`, `#`, o usar cadena alfanumerica/hex).
-- `TAX_ID_PEPPER_HEX`: clave hex de 32 bytes para hash de identificadores fiscales.
-- `ADMIN_API_KEY`: secreto aleatorio de >= 32 bytes (nunca commitear).
+## 1. Requisitos previos en el VPS (Ubuntu 24.04 / Debian 12 recomendado)
+- Docker Engine + Docker Compose v2, `openssl`, `curl`, `ufw`.
+- Registros DNS `A`/`AAAA` apuntando a la IP publica del VPS para `APP_DOMAIN` y `API_DOMAIN` (subdominios distintos).
+- No ejecutar `docker-compose.yml` y `docker-compose.prod.yml` a la vez en el mismo host (comparten nombres de contenedor y el volumen `deontology-pgdata`).
 
-## Despliegue
+## 2. Preparar `.env.prod` (nunca commitear)
+En local (Windows):
 ```powershell
-docker compose -f docker-compose.prod.yml up --build -d
-$ErrorActionPreference = "Stop"
-$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-$fence = ([string][char]96) * 3
+.\scripts\init_env_prod.ps1 -AppDomain "app.tu-dominio.com" -ApiDomain "api.tu-dominio.com" -AcmeEmail "ops@tu-dominio.com"
+.\scripts\preflight_prod.ps1 -EnvFile ".env.prod" -SkipLiveCheck
+```
+Subir `.env.prod` por canal seguro (`scp`) a la raiz del repo en el VPS y protegerlo con `chmod 600 .env.prod`.
+Guarda una copia cifrada offline de `TAX_ID_PEPPER_HEX` y `ADMIN_API_KEY`: perder `TAX_ID_PEPPER_HEX` impide verificar hashes fiscales historicos.
 
-$runbook = @'
-# Deontology Clearing - Runbook de despliegue externo (TLS)
+## 3. Firewall, permisos y despliegue
+En el VPS:
+```bash
+chmod +x ./deploy/setup_vps.sh ./scripts/*.sh
+sudo SSH_PORT=22 ./deploy/setup_vps.sh --apply-ufw
+docker compose --env-file .env.prod -f docker-compose.prod.yml up --build -d
+docker compose --env-file .env.prod -f docker-compose.prod.yml ps
+```
+Solo Caddy publica `80/tcp`, `443/tcp` y `443/udp`. `deontology-postgres`, `deontology-api` y `deontology-web` quedan aislados en la red interna.
 
-## Variables requeridas en entorno de produccion (`.env`)
-- `APP_DOMAIN`: dominio del portal web (ej. `app.tu-dominio.com`).
-- `API_DOMAIN`: dominio publico de la API (ej. `api.tu-dominio.com`).
-- `ACME_EMAIL`: correo para certificados ACME en Caddy.
-- `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`: credenciales de PostgreSQL (evitar caracteres reservados de URL en `POSTGRES_PASSWORD`, como `@`, `:`, `/`, `#`, o usar cadena alfanumerica/hex).
-- `TAX_ID_PEPPER_HEX`: clave hex de 32 bytes para hash de identificadores fiscales.
-- `ADMIN_API_KEY`: secreto aleatorio de >= 32 bytes (nunca commitear).
+## 4. Verificacion post-TLS (smoke tests)
+Desde VPS o local:
+```bash
+./scripts/smoke_prod.sh app.tu-dominio.com api.tu-dominio.com
+```
+```powershell
+.\scripts\smoke_prod.ps1 -AppDomain "app.tu-dominio.com" -ApiDomain "api.tu-dominio.com"
+```
+Confirmar manualmente en navegador que `https://<APP_DOMAIN>/console` abre, acepta `X-Admin-API-Key`, genera PDF de contratos y muestra el badge `SHA-256 OK`.
 
-## Despliegue
-powershell
-docker compose -f docker-compose.prod.yml up --build -d
+## 5. Respaldos diarios cifrados y prueba de restauracion
+Crear un archivo de passphrase fuera del repo (ej. `/root/.dc_backup_pass`, `chmod 600`, con copia offline):
+```bash
+BACKUP_PASSPHRASE_FILE=/root/.dc_backup_pass ./scripts/backup_pg.sh .env.prod
+./scripts/restore_verify_pg.sh ./backups/deontology-deontology-*.dump.enc /root/.dc_backup_pass
+```
+Cron diario sugerido (`crontab -e`):
+```bash
+15 3 * * * cd /opt/deontology && BACKUP_PASSPHRASE_FILE=/root/.dc_backup_pass ./scripts/backup_pg.sh .env.prod >> /var/log/dc_backup.log 2>&1
+```
+Copiar `./backups/*.dump.enc` y `.sha256` fuera del host (ej. `rclone` a almacenamiento cifrado externo). Nunca ejecutar `DELETE` ni `TRUNCATE` sobre tablas append-only.
 
-Solo Caddy publica `80/tcp`, `443/tcp` y `443/udp`. `deontology-postgres`, `deontology-api` y `deontology-web` quedan aislados en la red interna de Compose; el frontend habla con la API via `API_INTERNAL_URL=http://deontology-api:8080`, por lo que las llamadas desde `/console` son mismo origen.
-
-## Verificacion post-despliegue
-1. `GET https://<APP_DOMAIN>/` responde `200` con `Strict-Transport-Security`.
-2. `GET https://<API_DOMAIN>/v1/ledger/verify` responde `200` con `valid: true`.
-3. `GET https://<API_DOMAIN>/v1/proofs/<entry_id>` y `GET https://<API_DOMAIN>/v1/status/<LEI>` accesibles publicamente.
-4. `POST https://<API_DOMAIN>/v1/entities` responde `404` (ruta admin bloqueada externamente).
-5. `POST https://<API_DOMAIN>/v1/attestations?governance_quarantine=true` responde `403`.
-6. Descargas admin de contratos (`/v1/contracts/:id/pdf` y `/v1/contracts/:id/clause`) solo operan via `/console` en `APP_DOMAIN` con `X-Admin-API-Key`.
-7. Programar `pg_dump` diario cifrado fuera del host (no ejecutar `DELETE`/`TRUNCATE` sobre tablas append-only).
+## 6. Verificacion diaria de integridad del ledger
+```bash
+curl -fsS https://<API_DOMAIN>/v1/ledger/verify | grep -q '"valid":true'
+```

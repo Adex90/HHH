@@ -98,14 +98,26 @@ async function handleProxy(
   try {
     const upstreamRes = await fetch(upstreamUrl, init);
     const contentType = upstreamRes.headers.get("content-type") || "application/json";
-    const body = await upstreamRes.text();
+    const body = await upstreamRes.arrayBuffer();
+
+    const responseHeaders = new Headers({
+      "Content-Type": contentType,
+      "Cache-Control": "no-store",
+    });
+    for (const hdr of [
+      "content-disposition",
+      "x-optin-clause-sha256",
+      "x-optin-clause-verified",
+    ]) {
+      const value = upstreamRes.headers.get(hdr);
+      if (value) {
+        responseHeaders.set(hdr, value);
+      }
+    }
 
     return new NextResponse(body, {
       status: upstreamRes.status,
-      headers: {
-        "Content-Type": contentType,
-        "Cache-Control": "no-store",
-      },
+      headers: responseHeaders,
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Failed to reach upstream API";

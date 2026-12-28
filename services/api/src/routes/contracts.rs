@@ -1,6 +1,8 @@
 use axum::{
+    body::Body,
     extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    response::Response,
     Json,
 };
 use chrono::{DateTime, Utc};
@@ -14,6 +16,7 @@ use crate::{
     auth::require_admin,
     clauses::{build_optin_clause_text, ClauseParams},
     error::ApiError,
+    pdf::{render_contract_pdf, ContractPdfData},
     validation::{
         validate_collateral_status, validate_iso2, validate_iso4217, validate_len_range,
     },
@@ -459,4 +462,181 @@ pub async fn update_collateral_status(
     .ok_or_else(|| ApiError::not_found("contract not found"))?;
 
     Ok(Json(map_contract_row(&row)?))
+}
+
+/// `GET /v1/contracts/:contract_id/clause` — Downloads exact UTF-8 `clause_package_text`
+/// after re-verifying `optin_clause_sha256` against the stored text.
+pub async fn download_contract_clause(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(contract_id): Path<Uuid>,
+) -> Result<Response, ApiError> {
+    require_admin(&headers, &state)?;
+
+    let row = sqlx::query(
+        r#"
+        SELECT contract_id, language_code, optin_clause_sha256, clause_package_text
+          FROM contracts
+         WHERE contract_id = $1
+        "#,
+    )
+    .bind(contract_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| ApiError::not_found("contract not found"))?;
+
+    let stored_hash: String = row.try_get("optin_clause_sha256")?;
+    let clause_text: String = row.try_get("clause_package_text")?;
+    let lang: String = row.try_get("language_code")?;
+    let computed_hash = sha256_hex(clause_text.as_bytes());
+    if computed_hash != stored_hash {
+        return Err(ApiError::internal(
+            "CLAUSE_HASH_MISMATCH: stored optin_clause_sha256 does not match clause_package_text",
+        ));
+    }
+
+    let short_id = &contract_id.to_string()[..8];
+    let filename = format!("contract-{short_id}-{lang}-optin-clause.txt");
+    let mut res = Response::new(Body::from(clause_text));
+    *res.status_mut() = StatusCode::OK;
+    let h = res.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    h.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&format!("attachment; filename=\"{filename}\""))
+            .map_err(|e| ApiError::internal(format!("header error: {e}")))?,
+    );
+    h.insert(
+        "x-optin-clause-sha256",
+        HeaderValue::from_str(&computed_hash)
+            .map_err(|e| ApiError::internal(format!("header error: {e}")))?,
+    );
+    h.insert("x-optin-clause-verified", HeaderValue::from_static("true"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(res)
+}
+
+/// `GET /v1/contracts/:contract_id/pdf` — Generates a verifiable PDF 1.4 document with
+/// contract metadata, full `[X]/[Y]/[Z]` clause text, and verified `optin_clause_sha256`.
+pub async fn download_contract_pdf(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(contract_id): Path<Uuid>,
+) -> Result<Response, ApiError> {
+    require_admin(&headers, &state)?;
+
+    let row = sqlx::query(
+        r#"
+        SELECT
+            c.contract_id,
+            c.chamber_id,
+            c.seat_jurisdiction_iso2,
+            c.language_code,
+            c.governing_law,
+            c.currency_iso4217,
+            c.contract_value_usd,
+            c.term_days,
+            c.bond_pct,
+            c.clearing_fee_rate,
+            c.actuarial_fee_rate,
+            c.arbitrator_count,
+            c.optin_clause_sha256,
+            c.clause_package_text,
+            c.collateral_status::TEXT AS collateral_status,
+            c.created_at,
+            ce.legal_name AS client_name,
+            ce.lei AS client_lei,
+            pe.legal_name AS counterparty_name,
+            pe.lei AS counterparty_lei,
+            ch.legal_name AS chamber_name
+          FROM contracts c
+          JOIN entities ce ON ce.id = c.client_entity_id
+          JOIN entities pe ON pe.id = c.counterparty_entity_id
+          JOIN chambers ch ON ch.chamber_id = c.chamber_id
+         WHERE c.contract_id = $1
+        "#,
+    )
+    .bind(contract_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| ApiError::not_found("contract not found"))?;
+
+    let stored_hash: String = row.try_get("optin_clause_sha256")?;
+    let clause_text: String = row.try_get("clause_package_text")?;
+    let computed_hash = sha256_hex(clause_text.as_bytes());
+    if computed_hash != stored_hash {
+        return Err(ApiError::internal(
+            "CLAUSE_HASH_MISMATCH: stored optin_clause_sha256 does not match clause_package_text",
+        ));
+    }
+
+    let contract_value_usd: Decimal = row.try_get("contract_value_usd")?;
+    let term_days: i32 = row.try_get("term_days")?;
+    let bond_pct: Decimal = row.try_get("bond_pct")?;
+    let clearing_fee_rate: Decimal = row.try_get("clearing_fee_rate")?;
+    let actuarial_fee_rate: Decimal = row.try_get("actuarial_fee_rate")?;
+    let created_at: DateTime<Utc> = row.try_get("created_at")?;
+    let lang: String = row.try_get("language_code")?;
+
+    let bond_amount_usd = (contract_value_usd * bond_pct).round_dp(2);
+    let exposure_raw =
+        contract_value_usd * bond_pct * Decimal::from(term_days) / Decimal::from(360u32);
+    let avg_simultaneous_exposure_usd = exposure_raw.round_dp(2);
+    let estimated_clearing_fee_usd = (contract_value_usd * clearing_fee_rate).round_dp(2);
+    let estimated_actuarial_fee_usd = (exposure_raw * actuarial_fee_rate).round_dp(2);
+    let bond_pct_display = (bond_pct * Decimal::from(100u32)).round_dp(2).to_string();
+
+    let pdf_bytes = render_contract_pdf(&ContractPdfData {
+        contract_id: contract_id.to_string(),
+        language_code: lang.clone(),
+        client_name: row.try_get("client_name")?,
+        client_lei: row.try_get("client_lei")?,
+        counterparty_name: row.try_get("counterparty_name")?,
+        counterparty_lei: row.try_get("counterparty_lei")?,
+        chamber_id: row.try_get("chamber_id")?,
+        chamber_name: row.try_get("chamber_name")?,
+        seat_jurisdiction_iso2: row.try_get("seat_jurisdiction_iso2")?,
+        governing_law: row.try_get("governing_law")?,
+        currency_iso4217: row.try_get("currency_iso4217")?,
+        contract_value_usd: contract_value_usd.round_dp(2).to_string(),
+        term_days,
+        bond_pct_display,
+        bond_amount_usd: bond_amount_usd.to_string(),
+        arbitrator_count: row.try_get("arbitrator_count")?,
+        clearing_fee_rate: clearing_fee_rate.to_string(),
+        estimated_clearing_fee_usd: estimated_clearing_fee_usd.to_string(),
+        actuarial_fee_rate: actuarial_fee_rate.to_string(),
+        estimated_actuarial_fee_usd: estimated_actuarial_fee_usd.to_string(),
+        avg_simultaneous_exposure_usd: avg_simultaneous_exposure_usd.to_string(),
+        collateral_status: row.try_get("collateral_status")?,
+        created_at_rfc3339: created_at.to_rfc3339(),
+        optin_clause_sha256: computed_hash.clone(),
+        clause_package_text: clause_text,
+    });
+
+    let short_id = &contract_id.to_string()[..8];
+    let filename = format!("contract-{short_id}-{lang}.pdf");
+    let mut res = Response::new(Body::from(pdf_bytes));
+    *res.status_mut() = StatusCode::OK;
+    let h = res.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/pdf"),
+    );
+    h.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&format!("attachment; filename=\"{filename}\""))
+            .map_err(|e| ApiError::internal(format!("header error: {e}")))?,
+    );
+    h.insert(
+        "x-optin-clause-sha256",
+        HeaderValue::from_str(&computed_hash)
+            .map_err(|e| ApiError::internal(format!("header error: {e}")))?,
+    );
+    h.insert("x-optin-clause-verified", HeaderValue::from_static("true"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(res)
 }

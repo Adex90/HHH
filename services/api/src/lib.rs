@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod clauses;
+pub mod pdf;
 pub mod config;
 pub mod error;
 pub mod routes;

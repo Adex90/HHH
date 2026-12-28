@@ -90,6 +90,49 @@ async function requestJson<T>(path: string, options: RequestOptions = {}): Promi
   return parsed as T;
 }
 
+export interface ContractArtifactDownload {
+  blob: Blob;
+  filename: string;
+  sha256: string | null;
+  verified: boolean;
+}
+
+async function downloadBinary(
+  path: string,
+  adminKey: string,
+  fallbackFilename: string
+): Promise<ContractArtifactDownload> {
+  const normalized = path.startsWith("/") ? path : `/${path}`;
+  const res = await fetch(`${PROXY_BASE}${normalized}`, {
+    method: "GET",
+    headers: { "X-Admin-API-Key": adminKey.trim() },
+    cache: "no-store",
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    let code = `HTTP_${res.status}`;
+    let message = text || res.statusText || "Download failed";
+    try {
+      const env = JSON.parse(text) as ApiErrorEnvelope;
+      if (env?.error?.code) code = env.error.code;
+      if (env?.error?.message) message = env.error.message;
+    } catch {
+      // keep raw text
+    }
+    throw new ApiClientError(res.status, code, message);
+  }
+
+  const cd = res.headers.get("content-disposition") || "";
+  const match = cd.match(/filename="([^"]+)"/i);
+  return {
+    blob: await res.blob(),
+    filename: match?.[1] || fallbackFilename,
+    sha256: res.headers.get("x-optin-clause-sha256"),
+    verified: res.headers.get("x-optin-clause-verified") === "true",
+  };
+}
+
 export const api = {
   health: () => requestJson<HealthResponse>("/health"),
   schema: () => requestJson<Record<string, unknown>>("/v1/schema"),
@@ -176,6 +219,18 @@ export const api = {
         adminKey,
         body: { collateral_status: collateralStatus },
       }
+    ),
+  downloadContractPdf: (adminKey: string, contractId: string) =>
+    downloadBinary(
+      `/v1/contracts/${encodeURIComponent(contractId)}/pdf`,
+      adminKey,
+      `contract-${contractId.slice(0, 8)}.pdf`
+    ),
+  downloadContractClause: (adminKey: string, contractId: string) =>
+    downloadBinary(
+      `/v1/contracts/${encodeURIComponent(contractId)}/clause`,
+      adminKey,
+      `contract-${contractId.slice(0, 8)}-optin-clause.txt`
     ),
 
   // Admin: Layer 1 API Clients & Revenue Telemetry

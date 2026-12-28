@@ -1,0 +1,61 @@
+{
+    email {$ACME_EMAIL}
+    admin off
+}
+
+# Portal web + proxy BFF (/api/backend/*) -> deontology-api:8080 por red interna
+{$APP_DOMAIN} {
+    encode zstd gzip
+    request_body {
+        max_size 2MB
+    }
+
+    header {
+        -Server
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+    }
+
+    reverse_proxy deontology-web:3000
+}
+
+# Subdominio API publico: solo endpoints publicos y POST /v1/attestations firmado
+{$API_DOMAIN} {
+    encode zstd gzip
+    request_body {
+        max_size 2MB
+    }
+
+    header {
+        -Server
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+    }
+
+    route {
+        @gov_quarantine {
+            path /v1/attestations
+            query governance_quarantine=*
+        }
+        respond @gov_quarantine "Forbidden" 403
+
+        @public_ingest {
+            method POST
+            path /v1/attestations
+        }
+        reverse_proxy @public_ingest deontology-api:8080
+
+        @public_read {
+            method GET
+            path /health /v1/schema /v1/ledger/verify /v1/status/* /v1/entities/*/status /v1/proofs/* /v1/chambers /v1/governance/chamber-share
+        }
+        reverse_proxy @public_read deontology-api:8080
+
+        respond "Not Found" 404
+    }
+}

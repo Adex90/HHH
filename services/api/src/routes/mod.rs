@@ -125,6 +125,14 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/v1/contracts/:contract_id", get(contracts::get_contract))
         .route(
+            "/v1/contracts/:contract_id/pdf",
+            get(contracts::download_contract_pdf),
+        )
+        .route(
+            "/v1/contracts/:contract_id/clause",
+            get(contracts::download_contract_clause),
+        )
+        .route(
             "/v1/contracts/:contract_id/collateral",
             patch(contracts::update_collateral_status),
         )

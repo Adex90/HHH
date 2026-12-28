@@ -1,0 +1,80 @@
+name: deontology-clearing-prod
+
+services:
+  deontology-postgres:
+    image: postgres:16-alpine
+    container_name: deontology-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-deontology}
+      POSTGRES_USER: ${POSTGRES_USER:-deontology_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+    volumes:
+      - deontology_pgdata:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-deontology_app} -d ${POSTGRES_DB:-deontology}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  deontology-api:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    container_name: deontology-api
+    restart: unless-stopped
+    depends_on:
+      deontology-postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-deontology_app}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@deontology-postgres:5432/${POSTGRES_DB:-deontology}
+      API_HOST: 0.0.0.0
+      API_PORT: 8080
+      RUST_LOG: ${RUST_LOG:-info,deontology_api=info}
+      DEMO_MODE: "false"
+      TAX_ID_PEPPER_HEX: ${TAX_ID_PEPPER_HEX:?TAX_ID_PEPPER_HEX must be set}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:?ADMIN_API_KEY must be set}
+
+  deontology-web:
+    build:
+      context: apps/web
+      dockerfile: Dockerfile
+    container_name: deontology-web
+    restart: unless-stopped
+    depends_on:
+      - deontology-api
+    environment:
+      API_INTERNAL_URL: http://deontology-api:8080
+      NEXT_PUBLIC_BRAND_NAME: ${NEXT_PUBLIC_BRAND_NAME:-Deontology Clearing}
+      NEXT_PUBLIC_API_BASE_URL: https://${API_DOMAIN:?API_DOMAIN must be set}
+      NEXT_PUBLIC_SCHEMA_ID: ${NEXT_PUBLIC_SCHEMA_ID:-https://schema.deontology.clearing/v1/attestation.schema.json}
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: deontology-caddy
+    restart: unless-stopped
+    depends_on:
+      - deontology-api
+      - deontology-web
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?APP_DOMAIN must be set}
+      API_DOMAIN: ${API_DOMAIN:?API_DOMAIN must be set}
+      ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL must be set}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  deontology_pgdata:
+    name: deontology-pgdata
+  caddy_data:
+    name: deontology-caddy-data
+  caddy_config:
+    name: deontology-caddy-config

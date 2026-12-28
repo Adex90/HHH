@@ -3,12 +3,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Database,
+  Download,
   FileText,
   KeyRound,
   Lock,
   Plus,
   RefreshCw,
+  Scale,
   ShieldAlert,
+  ShieldCheck,
   TrendingUp,
   Unlock,
 } from "lucide-react";
@@ -38,7 +41,7 @@ import type {
 import { useAppContext } from "./AppContext";
 import { CopyButton, KpiCell, NoticeBanner, SectionHeader, StatusBadge } from "./UiPrimitives";
 
-type ConsoleTab = "revenue" | "entities" | "contracts" | "clients" | "attestations";
+type ConsoleTab = "revenue" | "entities" | "contracts" | "chambers" | "clients" | "attestations";
 
 const COLLATERAL_OPTIONS: CollateralStatus[] = [
   "PENDING",
@@ -100,6 +103,26 @@ export function ConsoleView() {
     actuarial_fee_rate: "0.01000",
   });
   const [expandedClauseId, setExpandedClauseId] = useState<string | null>(null);
+  const [clauseChecks, setClauseChecks] = useState<
+    Record<string, "MATCH" | "MISMATCH" | "UNAVAILABLE">
+  >({});
+
+  // Chambers & Ed25519 key lifecycle (admin)
+  const [showChamberForm, setShowChamberForm] = useState(false);
+  const [newChamberForm, setNewChamberForm] = useState({
+    chamber_id: "",
+    legal_name: "",
+    seat_jurisdiction_iso2: "CH",
+    years_operating: "5",
+    is_governance_signer: false,
+  });
+  const [keyTargetChamber, setKeyTargetChamber] = useState<string | null>(null);
+  const [newKeyForm, setNewKeyForm] = useState({
+    key_id: "",
+    accreditation_epoch: "1",
+    public_key_b64url: "",
+    rotate_active: true,
+  });
 
   // API Client creation form
   const [clientForm, setClientForm] = useState({
@@ -322,6 +345,159 @@ export function ConsoleView() {
     }
   };
 
+  const triggerBlobDownload = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleDownloadContractPdf = async (contract: ContractResponse) => {
+    if (!adminKey) return;
+    setError(null);
+    setSuccess(null);
+    try {
+      const artifact = await api.downloadContractPdf(adminKey, contract.contract_id);
+      triggerBlobDownload(artifact.blob, artifact.filename);
+      setSuccess(
+        locale === "es"
+          ? `PDF generado: ${artifact.filename} (optin_clause_sha256 ${artifact.verified ? "verificado" : "recibido"}: ${truncateHash(artifact.sha256 ?? contract.optin_clause_sha256, 10, 6)})`
+          : `PDF generated: ${artifact.filename} (optin_clause_sha256 ${artifact.verified ? "verified" : "received"}: ${truncateHash(artifact.sha256 ?? contract.optin_clause_sha256, 10, 6)})`
+      );
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError ? `${err.code}: ${err.message}` : "PDF download failed"
+      );
+    }
+  };
+
+  const handleDownloadContractClause = async (contract: ContractResponse) => {
+    if (!adminKey) return;
+    setError(null);
+    setSuccess(null);
+    try {
+      const artifact = await api.downloadContractClause(adminKey, contract.contract_id);
+      triggerBlobDownload(artifact.blob, artifact.filename);
+      setSuccess(
+        locale === "es"
+          ? `Clausula UTF-8 descargada: ${artifact.filename} (${artifact.verified ? "SHA-256 verificado" : "listo"})`
+          : `UTF-8 clause downloaded: ${artifact.filename} (${artifact.verified ? "SHA-256 verified" : "ready"})`
+      );
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Clause download failed"
+      );
+    }
+  };
+
+  const handleVerifyClauseHash = async (contract: ContractResponse) => {
+    if (typeof window === "undefined" || !window.crypto?.subtle) {
+      setClauseChecks((prev) => ({ ...prev, [contract.contract_id]: "UNAVAILABLE" }));
+      return;
+    }
+    const bytes = new TextEncoder().encode(contract.clause_package_text);
+    const digest = await window.crypto.subtle.digest("SHA-256", bytes);
+    const hex = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    const ok = hex === contract.optin_clause_sha256.toLowerCase();
+    setClauseChecks((prev) => ({
+      ...prev,
+      [contract.contract_id]: ok ? "MATCH" : "MISMATCH",
+    }));
+  };
+
+  const handleCreateChamber = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminKey) return;
+    setError(null);
+    setSuccess(null);
+    try {
+      const created = await api.createChamber(adminKey, {
+        chamber_id: newChamberForm.chamber_id.trim(),
+        legal_name: newChamberForm.legal_name.trim(),
+        seat_jurisdiction_iso2: newChamberForm.seat_jurisdiction_iso2.trim().toUpperCase(),
+        years_operating: Number.parseInt(newChamberForm.years_operating, 10) || 0,
+        is_governance_signer: newChamberForm.is_governance_signer,
+      });
+      setSuccess(
+        locale === "es"
+          ? `Camara acreditada: ${created.chamber_id}`
+          : `Chamber accredited: ${created.chamber_id}`
+      );
+      setShowChamberForm(false);
+      setNewChamberForm({
+        chamber_id: "",
+        legal_name: "",
+        seat_jurisdiction_iso2: "CH",
+        years_operating: "5",
+        is_governance_signer: false,
+      });
+      await loadAllAdmin(adminKey, isoFilter);
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Chamber creation failed"
+      );
+    }
+  };
+
+  const handleRegisterChamberKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminKey || !keyTargetChamber) return;
+    setError(null);
+    setSuccess(null);
+    try {
+      const created = await api.registerChamberKey(adminKey, keyTargetChamber, {
+        key_id: newKeyForm.key_id.trim(),
+        accreditation_epoch: Number.parseInt(newKeyForm.accreditation_epoch, 10) || 1,
+        public_key_b64url: newKeyForm.public_key_b64url.trim(),
+        rotate_active: newKeyForm.rotate_active,
+      });
+      setSuccess(
+        locale === "es"
+          ? `Llave registrada (${created.status}): ${created.key_id} — epoch #${created.accreditation_epoch}`
+          : `Key registered (${created.status}): ${created.key_id} — epoch #${created.accreditation_epoch}`
+      );
+      setKeyTargetChamber(null);
+      setNewKeyForm({
+        key_id: "",
+        accreditation_epoch: "1",
+        public_key_b64url: "",
+        rotate_active: true,
+      });
+      await loadAllAdmin(adminKey, isoFilter);
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Key registration failed"
+      );
+    }
+  };
+
+  const handleRevokeChamberKey = async (chamberId: string, keyId: string) => {
+    if (!adminKey) return;
+    const reason = window.prompt(t(locale, "revokeReasonPrompt"));
+    if (!reason || reason.trim().length < 3) return;
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await api.revokeChamberKey(adminKey, chamberId, keyId, reason.trim());
+      setSuccess(
+        locale === "es"
+          ? `Llave revocada: ${res.key_id}. Nota: si hubo entradas en ventana de 90 dias, firme y envie DISPUTED_EXECUTION con una camara de gobernanza.`
+          : `Key revoked: ${res.key_id}. Note: for entries within 90 days, sign and submit DISPUTED_EXECUTION with a governance signer.`
+      );
+      await loadAllAdmin(adminKey, isoFilter);
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Key revocation failed"
+      );
+    }
+  };
+
   const handleRevokeClient = async (apiClientId: string) => {
     if (!adminKey) return;
     const confirmed = window.confirm(
@@ -419,6 +595,11 @@ export function ConsoleView() {
       { id: "revenue", label: t(locale, "tabRevenue"), icon: TrendingUp },
       { id: "entities", label: t(locale, "tabEntities"), icon: Database },
       { id: "contracts", label: t(locale, "tabContracts"), icon: FileText },
+      {
+        id: "chambers",
+        label: locale === "es" ? "Cámaras y Llaves" : "Chambers & Keys",
+        icon: Scale,
+      },
       { id: "clients", label: t(locale, "tabClients"), icon: KeyRound },
       { id: "attestations", label: t(locale, "tabAttestations"), icon: ShieldAlert },
     ];
@@ -978,6 +1159,15 @@ export function ConsoleView() {
                           </select>
                           <button
                             type="button"
+                            onClick={() => void handleDownloadContractPdf(c)}
+                            className="btn-ghost"
+                            title={locale === "es" ? "Descargar PDF verificable" : "Download verifiable PDF"}
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            PDF
+                          </button>
+                          <button
+                            type="button"
                             onClick={() =>
                               setExpandedClauseId(isOpen ? null : c.contract_id)
                             }
@@ -989,17 +1179,345 @@ export function ConsoleView() {
                       </div>
 
                       {isOpen && (
-                        <div className="border-t border-rule bg-paper/50 p-4 space-y-2">
-                          <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] text-ink-subtle">
-                            <span>optin_clause_sha256:</span>
-                            <code className="text-ink break-all">{c.optin_clause_sha256}</code>
-                            <CopyButton text={c.optin_clause_sha256} compact />
+                        <div className="border-t border-rule bg-paper/50 p-4 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] text-ink-subtle">
+                              <span>optin_clause_sha256:</span>
+                              <code className="text-ink break-all">{c.optin_clause_sha256}</code>
+                              <CopyButton text={c.optin_clause_sha256} compact />
+                              {clauseChecks[c.contract_id] === "MATCH" && (
+                                <span className="border border-forest bg-forest-tint px-1.5 py-0.5 text-forest font-semibold">
+                                  SHA-256 OK
+                                </span>
+                              )}
+                              {clauseChecks[c.contract_id] === "MISMATCH" && (
+                                <span className="border border-crimson bg-crimson-tint px-1.5 py-0.5 text-crimson font-semibold">
+                                  SHA-256 MISMATCH
+                                </span>
+                              )}
+                              {clauseChecks[c.contract_id] === "UNAVAILABLE" && (
+                                <span className="border border-amber bg-paper px-1.5 py-0.5 text-amber font-semibold">
+                                  {locale === "es" ? "Solo contexto seguro" : "HTTPS/localhost only"}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() => void handleVerifyClauseHash(c)}
+                                className="btn-ghost"
+                              >
+                                <ShieldCheck className="h-3.5 w-3.5" />
+                                {locale === "es" ? "Verificar SHA-256" : "Verify SHA-256"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDownloadContractClause(c)}
+                                className="btn-ghost"
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                                .TXT
+                              </button>
+                            </div>
                           </div>
                           <pre className="border border-rule bg-surface p-3 text-xs font-serif whitespace-pre-wrap leading-relaxed text-ink">
                             {c.clause_package_text}
                           </pre>
                         </div>
                       )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* TAB: Accredited Chambers & Ed25519 Key Rotation / Revocation */}
+          {tab === "chambers" && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-ink-muted">
+                  {locale === "es"
+                    ? "Alta de cámaras acreditadas, rotación de épocas Ed25519 y revocación permanente. La revocación no emite DISPUTED_EXECUTION automáticamente."
+                    : "Accredit chambers, rotate Ed25519 epochs, and permanently revoke keys. Revocation does not auto-emit DISPUTED_EXECUTION entries."}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowChamberForm((v) => !v)}
+                  className="btn-secondary"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {t(locale, "registerChamber")}
+                </button>
+              </div>
+
+              {showChamberForm && (
+                <form
+                  onSubmit={(e) => void handleCreateChamber(e)}
+                  className="panel-swiss p-5 space-y-4"
+                >
+                  <h3 className="font-mono text-xs font-semibold uppercase tracking-[0.12em]">
+                    {t(locale, "registerChamber")} (POST /v1/chambers)
+                  </h3>
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                    <input
+                      required
+                      placeholder="CHAMBER-XX-002"
+                      value={newChamberForm.chamber_id}
+                      onChange={(e) =>
+                        setNewChamberForm({ ...newChamberForm, chamber_id: e.target.value })
+                      }
+                      className="input-swiss font-mono text-xs md:col-span-3"
+                    />
+                    <input
+                      required
+                      placeholder={locale === "es" ? "Razón social" : "Legal Name"}
+                      value={newChamberForm.legal_name}
+                      onChange={(e) =>
+                        setNewChamberForm({ ...newChamberForm, legal_name: e.target.value })
+                      }
+                      className="input-swiss text-xs md:col-span-5"
+                    />
+                    <input
+                      required
+                      maxLength={2}
+                      placeholder="ISO2"
+                      value={newChamberForm.seat_jurisdiction_iso2}
+                      onChange={(e) =>
+                        setNewChamberForm({
+                          ...newChamberForm,
+                          seat_jurisdiction_iso2: e.target.value.toUpperCase(),
+                        })
+                      }
+                      className="input-swiss font-mono text-xs md:col-span-2 uppercase"
+                    />
+                    <input
+                      required
+                      type="number"
+                      min={0}
+                      placeholder={locale === "es" ? "Años" : "Years"}
+                      value={newChamberForm.years_operating}
+                      onChange={(e) =>
+                        setNewChamberForm({
+                          ...newChamberForm,
+                          years_operating: e.target.value,
+                        })
+                      }
+                      className="input-swiss font-mono text-xs md:col-span-2 tabular-nums"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <label className="inline-flex items-center gap-2 text-xs text-ink-muted">
+                      <input
+                        type="checkbox"
+                        checked={newChamberForm.is_governance_signer}
+                        onChange={(e) =>
+                          setNewChamberForm({
+                            ...newChamberForm,
+                            is_governance_signer: e.target.checked,
+                          })
+                        }
+                      />
+                      is_governance_signer
+                    </label>
+                    <button type="submit" className="btn-primary">
+                      {t(locale, "submit")}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="space-y-4">
+                {chambers.map((ch) => {
+                  const maxEpoch = ch.keys.reduce(
+                    (acc, k) => Math.max(acc, k.accreditation_epoch),
+                    0
+                  );
+                  return (
+                    <div key={ch.chamber_id} className="panel-swiss">
+                      <div className="p-4 border-b border-rule bg-paper/40 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-sm font-bold text-ink">
+                              {ch.chamber_id}
+                            </span>
+                            <span className="border border-rule bg-surface px-1.5 py-0.5 font-mono text-[10px]">
+                              {ch.seat_jurisdiction_iso2}
+                            </span>
+                            {ch.is_governance_signer && (
+                              <span className="border border-crimson bg-crimson-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold text-crimson">
+                                {t(locale, "govSignerBadge")}
+                              </span>
+                            )}
+                            <StatusBadge
+                              value={ch.accreditation_active ? "ACTIVE" : "INACTIVE"}
+                            />
+                          </div>
+                          <p className="text-xs text-ink-muted">
+                            {ch.legal_name} ·{" "}
+                            <span className="font-mono tabular-nums">
+                              {ch.years_operating} {t(locale, "yearsOperating")}
+                            </span>
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (keyTargetChamber === ch.chamber_id) {
+                              setKeyTargetChamber(null);
+                            } else {
+                              setKeyTargetChamber(ch.chamber_id);
+                              setNewKeyForm({
+                                key_id: "",
+                                accreditation_epoch: String(maxEpoch + 1),
+                                public_key_b64url: "",
+                                rotate_active: true,
+                              });
+                            }
+                          }}
+                          className="btn-ghost shrink-0"
+                        >
+                          <KeyRound className="h-3.5 w-3.5" />
+                          {locale === "es" ? "Registrar / Rotar llave" : "Register / Rotate Key"}
+                        </button>
+                      </div>
+
+                      {keyTargetChamber === ch.chamber_id && (
+                        <form
+                          onSubmit={(e) => void handleRegisterChamberKey(e)}
+                          className="p-4 bg-paper border-b border-rule space-y-3"
+                        >
+                          <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                            <input
+                              required
+                              placeholder="key_id (8-64 chars)"
+                              value={newKeyForm.key_id}
+                              onChange={(e) =>
+                                setNewKeyForm({ ...newKeyForm, key_id: e.target.value })
+                              }
+                              className="input-swiss font-mono text-xs md:col-span-4"
+                            />
+                            <input
+                              required
+                              type="number"
+                              min={1}
+                              placeholder={locale === "es" ? "Época" : "Epoch"}
+                              value={newKeyForm.accreditation_epoch}
+                              onChange={(e) =>
+                                setNewKeyForm({
+                                  ...newKeyForm,
+                                  accreditation_epoch: e.target.value,
+                                })
+                              }
+                              className="input-swiss font-mono text-xs md:col-span-2"
+                            />
+                            <input
+                              required
+                              placeholder="Ed25519 pubkey (43-char Base64url)"
+                              value={newKeyForm.public_key_b64url}
+                              onChange={(e) =>
+                                setNewKeyForm({
+                                  ...newKeyForm,
+                                  public_key_b64url: e.target.value,
+                                })
+                              }
+                              className="input-swiss font-mono text-xs md:col-span-6"
+                            />
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="inline-flex items-center gap-2 text-xs text-ink-muted">
+                              <input
+                                type="checkbox"
+                                checked={newKeyForm.rotate_active}
+                                onChange={(e) =>
+                                  setNewKeyForm({
+                                    ...newKeyForm,
+                                    rotate_active: e.target.checked,
+                                  })
+                                }
+                              />
+                              {locale === "es"
+                                ? "rotate_active (marcar llave previa como ROTATED)"
+                                : "rotate_active (mark previous active key as ROTATED)"}
+                            </label>
+                            <button type="submit" className="btn-primary">
+                              {t(locale, "submit")}
+                            </button>
+                          </div>
+                        </form>
+                      )}
+
+                      <div className="p-4 overflow-x-auto">
+                        {ch.keys.length === 0 ? (
+                          <p className="text-xs font-mono text-ink-subtle">
+                            {t(locale, "noKeysYet")}
+                          </p>
+                        ) : (
+                          <table className="w-full text-left font-mono text-[11px]">
+                            <thead className="border-b border-rule text-[10px] uppercase text-ink-subtle">
+                              <tr>
+                                <th className="pb-2 pr-4">Key ID</th>
+                                <th className="pb-2 pr-4">{t(locale, "epochLabel")}</th>
+                                <th className="pb-2 pr-4">{locale === "es" ? "Estado" : "Status"}</th>
+                                <th className="pb-2 pr-4">{t(locale, "publicKeyLabel")}</th>
+                                <th className="pb-2 pr-4">{locale === "es" ? "Activada" : "Activated"}</th>
+                                <th className="pb-2 text-right">{locale === "es" ? "Acciones" : "Actions"}</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-rule">
+                              {ch.keys.map((k) => (
+                                <tr key={k.key_id}>
+                                  <td className="py-2.5 pr-4 font-semibold text-ink">
+                                    {k.key_id}
+                                  </td>
+                                  <td className="py-2.5 pr-4 tabular-nums">
+                                    #{k.accreditation_epoch}
+                                  </td>
+                                  <td className="py-2.5 pr-4">
+                                    <StatusBadge value={k.status} />
+                                  </td>
+                                  <td className="py-2.5 pr-4">
+                                    <div className="flex items-center gap-1.5">
+                                      <span
+                                        className="truncate max-w-[180px]"
+                                        title={k.public_key_b64url}
+                                      >
+                                        {k.public_key_b64url}
+                                      </span>
+                                      <CopyButton text={k.public_key_b64url} compact />
+                                    </div>
+                                  </td>
+                                  <td className="py-2.5 pr-4 whitespace-nowrap text-ink-muted">
+                                    {formatDateTime(k.activated_at, locale)}
+                                    {k.revoked_at && (
+                                      <div className="text-[10px] text-crimson-deep">
+                                        {locale === "es" ? "Revocada" : "Revoked"}: {k.revocation_reason}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 text-right">
+                                    {k.status === "ACTIVE" ? (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          void handleRevokeChamberKey(ch.chamber_id, k.key_id)
+                                        }
+                                        disabled={loading}
+                                        className="inline-flex items-center justify-center border border-crimson bg-transparent px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-crimson transition-colors hover:bg-crimson hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                                      >
+                                        {locale === "es" ? "Revocar" : "Revoke"}
+                                      </button>
+                                    ) : (
+                                      <span className="text-ink-subtle">-</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
